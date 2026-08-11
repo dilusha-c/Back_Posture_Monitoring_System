@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport"
+content="width=device-width, initial-scale=1.0">
+
+<title>ESP32 Posture Monitoring System</title>
+
+<script src="/socket.io/socket.io.js"></script>
+
+<style>
+
+*{
+margin:0;
+padding:0;
+box-sizing:border-box;
+font-family:Arial,Helvetica,sans-serif;
+}
+
+body{
+
+background:#eef2f7;
+
+padding:20px;
+
+}
+
+.container{
+
+max-width:1400px;
+
+margin:auto;
+
+}
+
+h1{
+
+text-align:center;
+
+margin-bottom:20px;
+
+color:#1f2937;
+
+}
+
+.connection{
+
+display:flex;
+
+justify-content:center;
+
+align-items:center;
+
+gap:10px;
+
+margin-bottom:20px;
+
+font-size:18px;
+
+font-weight:bold;
+
+}
+
+.dot{
+
+width:15px;
+
+height:15px;
+
+border-radius:50%;
+
+background:red;
+
+}
+
+.card{
+
+background:white;
+
+padding:20px;
+
+border-radius:12px;
+
+box-shadow:0 4px 10px rgba(0,0,0,.15);
+
+margin-bottom:20px;
+
+}
+
+.status{
+
+text-align:center;
+
+font-size:35px;
+
+font-weight:bold;
+
+padding:20px;
+
+border-radius:10px;
+
+color:white;
+
+background:#16a34a;
+
+}
+
+.grid{
+
+display:grid;
+
+grid-template-columns:repeat(3,1fr);
+
+gap:20px;
+
+margin-top:20px;
+
+}
+
+.sensor{
+
+background:white;
+
+padding:20px;
+
+border-radius:12px;
+
+box-shadow:0 4px 10px rgba(0,0,0,.15);
+
+}
+
+.sensor h2{
+
+text-align:center;
+
+margin-bottom:20px;
+
+color:#111827;
+
+}
+
+.value{
+
+display:flex;
+
+justify-content:space-between;
+
+padding:10px 0;
+
+border-bottom:1px solid #ddd;
+
+font-size:18px;
+
+}
+
+.sectionTitle{
+
+margin-top:30px;
+
+margin-bottom:10px;
+
+font-size:24px;
+
+font-weight:bold;
+
+color:#111827;
+
+}
+
+table{
+
+width:100%;
+
+border-collapse:collapse;
+
+background:white;
+
+box-shadow:0 4px 10px rgba(0,0,0,.15);
+
+}
+
+th{
+
+background:#2563eb;
+
+color:white;
+
+padding:12px;
+
+}
+
+td{
+
+padding:12px;
+
+text-align:center;
+
+border-bottom:1px solid #ddd;
+
+}
+
+.good{
+
+background:#16a34a!important;
+
+}
+
+.bad{
+
+background:#dc2626!important;
+
+}
+
+.forward{
+
+background:#ea580c!important;
+
+}
+
+.backward{
+
+background:#7c3aed!important;
+
+}
+
+.left{
+
+background:#0891b2!important;
+
+}
+
+.right{
+
+background:#ca8a04!important;
+
+}
+
+@media(max-width:1000px){
+
+.grid{
+
+grid-template-columns:1fr;
+
+}
+
+}
+
+.progressContainer{
+
+margin-top:15px;
+
+}
+
+.progressLabel{
+
+font-size:15px;
+
+font-weight:bold;
+
+margin-bottom:5px;
+
+color:#374151;
+
+}
+
+.progress{
+
+width:100%;
+
+height:18px;
+
+background:#d1d5db;
+
+border-radius:20px;
+
+overflow:hidden;
+
+}
+
+.progressBar{
+
+height:100%;
+
+width:0%;
+
+background:#2563eb;
+
+transition:0.4s;
+
+}
+
+.statusBox{
+
+display:grid;
+
+grid-template-columns:repeat(2,1fr);
+
+gap:20px;
+
+margin-top:20px;
+
+}
+
+.infoCard{
+
+background:white;
+
+padding:20px;
+
+border-radius:12px;
+
+box-shadow:0 4px 10px rgba(0,0,0,.15);
+
+}
+
+.infoCard h3{
+
+margin-bottom:15px;
+
+color:#1f2937;
+
+text-align:center;
+
+}
+
+.bigValue{
+
+font-size:28px;
+
+font-weight:bold;
+
+text-align:center;
+
+margin-top:10px;
+
+color:#2563eb;
+
+}
+
+#calibrateBtn{
+
+padding:15px 40px;
+
+font-size:18px;
+
+font-weight:bold;
+
+border:none;
+
+border-radius:10px;
+
+background:#2563eb;
+
+color:white;
+
+cursor:pointer;
+
+transition:.3s;
+
+}
+
+#calibrateBtn:hover{
+
+background:#1d4ed8;
+
+}
+
+#calibrateBtn:active{
+
+transform:scale(.98);
+
+}
+
+.footer{
+
+margin-top:30px;
+
+text-align:center;
+
+color:#666;
+
+font-size:14px;
+
+}
+
+@media(max-width:700px){
+
+.statusBox{
+
+grid-template-columns:1fr;
+
+}
+
+.value{
+
+font-size:16px;
+
+}
+
+h1{
+
+font-size:28px;
+
+}
+
+.status{
+
+font-size:24px;
+
+}
+
+}
+
+</style>
+
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>ESP32 Posture Monitoring Dashboard</h1>
+
+<div class="connection">
+
+<div class="dot" id="dot"></div>
+
+<div id="connectionText">
+
+Disconnected
+
+</div>
+
+</div>
+
+<div
+class="status"
+id="statusCard">
+
+Waiting for ESP32...
+
+</div>
+
+<br>
+
+<div style="text-align:center;">
+
+<button id="calibrateBtn">
+🎯 Calibrate
+</button>
+
+</div>
+
+<div class="grid">
+
+<div class="sensor">
+
+<h2>Upper Back</h2>
+
+<div class="value">
+
+<span>Pitch</span>
+
+<span id="upperPitch">0°</span>
+
+</div>
+
+<div class="value">
+
+<span>Roll</span>
+
+<span id="upperRoll">0°</span>
+
+</div>
+
+<div class="progressContainer">
+
+<div class="progressLabel">
+
+Pitch
+
+</div>
+
+<div class="progress">
+
+<div
+class="progressBar"
+id="upperPitchBar">
+
+</div>
+
+</div>
+
+</div>
+
+<div class="progressContainer">
+
+<div class="progressLabel">
+
+Roll
+
+</div>
+
+<div class="progress">
+
+<div
+class="progressBar"
+id="upperRollBar">
+
+</div>
+
+</div>
+
+</div>
+
+</div>
+
+<div class="sensor">
+
+<h2>Middle Back</h2>
+
+<div class="value">
+<span>Pitch</span>
+<span id="middlePitch">0°</span>
+</div>
+
+<div class="value">
+<span>Roll</span>
+<span id="middleRoll">0°</span>
+</div>
+
+<div class="progressContainer">
+<div class="progressLabel">Pitch</div>
+<div class="progress">
+<div class="progressBar" id="middlePitchBar"></div>
+</div>
+</div>
+
+<div class="progressContainer">
+<div class="progressLabel">Roll</div>
+<div class="progress">
+<div class="progressBar" id="middleRollBar"></div>
+</div>
+</div>
+
+</div>
+
+<div class="sensor">
+
+<h2>Lower Back</h2>
+
+<div class="value">
+<span>Pitch</span>
+<span id="lowerPitch">0°</span>
+</div>
+
+<div class="value">
+<span>Roll</span>
+<span id="lowerRoll">0°</span>
+</div>
+
+<div class="progressContainer">
+<div class="progressLabel">Pitch</div>
+<div class="progress">
+<div class="progressBar" id="lowerPitchBar"></div>
+</div>
+</div>
+
+<div class="progressContainer">
+<div class="progressLabel">Roll</div>
+<div class="progress">
+<div class="progressBar" id="lowerRollBar"></div>
+</div>
+</div>
+
+</div>
+
+</div>
+
+<h2 class="sectionTitle">
+Previous Values
+</h2>
+
+<table>
+
+<tr>
+
+<th>Sensor</th>
+<th>Pitch</th>
+<th>Roll</th>
+
+</tr>
+
+<tr>
+
+<td>Upper</td>
+<td id="prevUpperPitch">0</td>
+<td id="prevUpperRoll">0</td>
+
+</tr>
+
+<tr>
+
+<td>Middle</td>
+<td id="prevMiddlePitch">0</td>
+<td id="prevMiddleRoll">0</td>
+
+</tr>
+
+<tr>
+
+<td>Lower</td>
+<td id="prevLowerPitch">0</td>
+<td id="prevLowerRoll">0</td>
+
+</tr>
+
+</table>
+
+<h2 class="sectionTitle">
+Calibration Values
+</h2>
+
+<table>
+
+<tr>
+
+<th>Sensor</th>
+<th>Pitch</th>
+<th>Roll</th>
+
+</tr>
+
+<tr>
+
+<td>Upper</td>
+<td id="refUpperPitch">0</td>
+<td id="refUpperRoll">0</td>
+
+</tr>
+
+<tr>
+
+<td>Middle</td>
+<td id="refMiddlePitch">0</td>
+<td id="refMiddleRoll">0</td>
+
+</tr>
+
+<tr>
+
+<td>Lower</td>
+<td id="refLowerPitch">0</td>
+<td id="refLowerRoll">0</td>
+
+</tr>
+
+</table>
+
+<h2 class="sectionTitle">
+Difference Values
+</h2>
+
+<table>
+
+<tr>
+
+<th>Sensor</th>
+<th>Pitch</th>
+<th>Roll</th>
+
+</tr>
+
+<tr>
+
+<td>Upper</td>
+<td id="diffUpperPitch">0</td>
+<td id="diffUpperRoll">0</td>
+
+</tr>
+
+<tr>
+
+<td>Middle</td>
+<td id="diffMiddlePitch">0</td>
+<td id="diffMiddleRoll">0</td>
+
+</tr>
+
+<tr>
+
+<td>Lower</td>
+<td id="diffLowerPitch">0</td>
+<td id="diffLowerRoll">0</td>
+
+</tr>
+
+</table>
+
+<div class="footer">
+
+ESP32 Posture Monitoring System
+
+</div>
+
+<script>
+
+    const socket = io();
+
+const dot = document.getElementById("dot");
+const connectionText = document.getElementById("connectionText");
+const statusCard = document.getElementById("statusCard");
+
+// Connection
+
+socket.on("connect", () => {
+
+    dot.style.background = "#16a34a";
+    connectionText.innerHTML = "Connected";
+
+});
+
+socket.on("disconnect", () => {
+
+    dot.style.background = "#dc2626";
+    connectionText.innerHTML = "Disconnected";
+
+});
+
+// Progress Bar
+
+function setBar(id, value)
+{
+    let percent = Math.min(Math.abs(value),90);
+
+    document.getElementById(id).style.width =
+        percent + "%";
+}
+
+// Update Status Card
+
+function updateStatus(status)
+{
+    statusCard.innerHTML = status;
+
+    statusCard.className = "status";
+
+    if(status==="GOOD")
+        statusCard.classList.add("good");
+
+    else if(status==="FORWARD SLOUCH")
+        statusCard.classList.add("forward");
+
+    else if(status==="BACKWARD LEAN")
+        statusCard.classList.add("backward");
+
+    else if(status==="LEFT LEAN")
+        statusCard.classList.add("left");
+
+    else if(status==="RIGHT LEAN")
+        statusCard.classList.add("right");
+
+    else
+        statusCard.classList.add("bad");
+}
+
+// Receive Data
+
+socket.on("postureData",(data)=>{
+
+    updateStatus(data.status);
+
+    // Current Values
+
+    document.getElementById("upperPitch").innerHTML =
+        data.current.upperPitch.toFixed(1)+"°";
+
+    document.getElementById("upperRoll").innerHTML =
+        data.current.upperRoll.toFixed(1)+"°";
+
+    document.getElementById("middlePitch").innerHTML =
+        data.current.middlePitch.toFixed(1)+"°";
+
+    document.getElementById("middleRoll").innerHTML =
+        data.current.middleRoll.toFixed(1)+"°";
+
+    document.getElementById("lowerPitch").innerHTML =
+        data.current.lowerPitch.toFixed(1)+"°";
+
+    document.getElementById("lowerRoll").innerHTML =
+        data.current.lowerRoll.toFixed(1)+"°";
+
+    // Progress Bars
+
+    setBar("upperPitchBar",data.current.upperPitch);
+    setBar("upperRollBar",data.current.upperRoll);
+
+    setBar("middlePitchBar",data.current.middlePitch);
+    setBar("middleRollBar",data.current.middleRoll);
+
+    setBar("lowerPitchBar",data.current.lowerPitch);
+    setBar("lowerRollBar",data.current.lowerRoll);
+
+        // Previous Values
+
+    document.getElementById("prevUpperPitch").innerHTML =
+        data.previous.upperPitch.toFixed(1);
+
+    document.getElementById("prevUpperRoll").innerHTML =
+        data.previous.upperRoll.toFixed(1);
+
+    document.getElementById("prevMiddlePitch").innerHTML =
+        data.previous.middlePitch.toFixed(1);
+
+    document.getElementById("prevMiddleRoll").innerHTML =
+        data.previous.middleRoll.toFixed(1);
+
+    document.getElementById("prevLowerPitch").innerHTML =
+        data.previous.lowerPitch.toFixed(1);
+
+    document.getElementById("prevLowerRoll").innerHTML =
+        data.previous.lowerRoll.toFixed(1);
+
+    // Reference Values
+
+    document.getElementById("refUpperPitch").innerHTML =
+        data.reference.upperPitch.toFixed(1);
+
+    document.getElementById("refUpperRoll").innerHTML =
+        data.reference.upperRoll.toFixed(1);
+
+    document.getElementById("refMiddlePitch").innerHTML =
+        data.reference.middlePitch.toFixed(1);
+
+    document.getElementById("refMiddleRoll").innerHTML =
+        data.reference.middleRoll.toFixed(1);
+
+    document.getElementById("refLowerPitch").innerHTML =
+        data.reference.lowerPitch.toFixed(1);
+
+    document.getElementById("refLowerRoll").innerHTML =
+        data.reference.lowerRoll.toFixed(1);
+
+    // Difference Values
+
+    document.getElementById("diffUpperPitch").innerHTML =
+        data.difference.upperPitch.toFixed(1);
+
+    document.getElementById("diffUpperRoll").innerHTML =
+        data.difference.upperRoll.toFixed(1);
+
+    document.getElementById("diffMiddlePitch").innerHTML =
+        data.difference.middlePitch.toFixed(1);
+
+    document.getElementById("diffMiddleRoll").innerHTML =
+        data.difference.middleRoll.toFixed(1);
+
+    document.getElementById("diffLowerPitch").innerHTML =
+        data.difference.lowerPitch.toFixed(1);
+
+    document.getElementById("diffLowerRoll").innerHTML =
+        data.difference.lowerRoll.toFixed(1);
+
+    
+});
+
+// Calibrate Button
+
+document.getElementById("calibrateBtn")
+.addEventListener("click", async ()=>{
+
+    try{
+
+        const response = await fetch("/calibrate",{
+            method:"POST"
+        });
+
+        const text = await response.text();
+
+        alert(text);
+
+    }
+    catch(err){
+
+        alert("Calibration Failed");
+
+    }
+
+});
+
+</script>
+
+</body>
+
+</html>

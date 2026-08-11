@@ -1,0 +1,556 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
+#include <Wire.h>
+#include <math.h>
+
+#define TCAADDR 0x70
+#define MPU_ADDR 0x68
+
+//=========================
+// WiFi
+//=========================
+
+const char* ssid = "LK TRONICS-2.4G";
+const char* password = "lktronics@2025";
+
+// Change this to your PC IP
+const char* serverURL =
+"http://192.168.1.100:3000/posture";
+
+//=========================
+// Thresholds
+//=========================
+
+const float PITCH_THRESHOLD = 10.0;
+const float ROLL_THRESHOLD  = 8.0;
+
+const unsigned long BAD_DELAY = 5000;
+const unsigned long SEND_INTERVAL = 500;
+
+//=========================
+
+struct MPUData
+{
+    float pitch;
+    float roll;
+};
+
+MPUData current[3];
+MPUData previous[3];
+MPUData reference[3];
+
+float pitchDiff[3];
+float rollDiff[3];
+
+String postureStatus="GOOD";
+String pendingStatus="";
+
+bool timerRunning=false;
+bool calibrationDone=false;
+
+unsigned long postureTimerStart=0;
+unsigned long sendTimer=0;
+
+//=========================
+// TCA9548A
+//=========================
+
+void tcaSelect(uint8_t channel)
+{
+    if(channel>7) return;
+
+    Wire.beginTransmission(TCAADDR);
+    Wire.write(1<<channel);
+    Wire.endTransmission();
+}
+
+//=========================
+// Wake MPU
+//=========================
+
+void wakeMPU(uint8_t channel)
+{
+    tcaSelect(channel);
+
+    Wire.beginTransmission(MPU_ADDR);
+    Wire.write(0x6B);
+    Wire.write(0x00);
+    Wire.endTransmission();
+
+    delay(20);
+}
+
+//=========================
+// Read MPU
+//=========================
+
+bool readMPU(uint8_t channel, MPUData &data)
+{
+    tcaSelect(channel);
+
+    Wire.beginTransmission(MPU_ADDR);
+    Wire.write(0x3B);
+
+    if(Wire.endTransmission(false)!=0)
+        return false;
+
+    Wire.requestFrom(MPU_ADDR,(uint8_t)14);
+
+    if(Wire.available()!=14)
+        return false;
+
+    int16_t ax=(Wire.read()<<8)|Wire.read();
+    int16_t ay=(Wire.read()<<8)|Wire.read();
+    int16_t az=(Wire.read()<<8)|Wire.read();
+
+    Wire.read();
+    Wire.read();
+
+    Wire.read();Wire.read();
+    Wire.read();Wire.read();
+    Wire.read();Wire.read();
+
+    data.roll=
+    atan2((float)ay,(float)az)
+    *180.0/PI;
+
+    data.pitch=
+    atan2(-(float)ax,
+    sqrt((float)ay*ay+
+    (float)az*az))
+    *180.0/PI;
+
+    return true;
+}
+
+//=====================================================
+// Connect WiFi
+//=====================================================
+
+void connectWiFi()
+{
+    Serial.print("Connecting to WiFi");
+
+    WiFi.begin(ssid, password);
+
+    while (WiFi.status() != WL_CONNECTED)
+    {
+        delay(500);
+        Serial.print(".");
+    }
+
+    Serial.println();
+    Serial.println("WiFi Connected");
+    Serial.print("ESP32 IP : ");
+    Serial.println(WiFi.localIP());
+}
+
+//=====================================================
+// Calibration
+//=====================================================
+
+void calibrate()
+{
+    Serial.println();
+    Serial.println("==================================");
+    Serial.println(" SIT WITH GOOD POSTURE ");
+    Serial.println("==================================");
+
+    for(int i=5;i>0;i--)
+    {
+        Serial.print("Calibration in ");
+        Serial.print(i);
+        Serial.println("...");
+        delay(1000);
+    }
+
+    readMPU(0, reference[0]);
+    readMPU(1, reference[1]);
+    readMPU(2, reference[2]);
+
+    calibrationDone = true;
+
+    Serial.println();
+    Serial.println("Calibration Complete");
+    Serial.println();
+
+    Serial.println("Reference Values");
+    Serial.println("------------------------------");
+
+    Serial.print("Upper  Pitch : ");
+    Serial.print(reference[0].pitch,1);
+    Serial.print("  Roll : ");
+    Serial.println(reference[0].roll,1);
+
+    Serial.print("Middle Pitch : ");
+    Serial.print(reference[1].pitch,1);
+    Serial.print("  Roll : ");
+    Serial.println(reference[1].roll,1);
+
+    Serial.print("Lower  Pitch : ");
+    Serial.print(reference[2].pitch,1);
+    Serial.print("  Roll : ");
+    Serial.println(reference[2].roll,1);
+
+    Serial.println("------------------------------");
+}
+
+//=====================================================
+// Setup
+//=====================================================
+
+void setup()
+{
+    Serial.begin(115200);
+
+    Wire.begin(21,22);
+    Wire.setClock(100000);
+
+    wakeMPU(0);
+    wakeMPU(1);
+    wakeMPU(2);
+
+    connectWiFi();
+
+    Serial.println();
+    Serial.println("3 MPU6050 Ready");
+
+    calibrate();
+}
+
+
+//=====================================================
+// Determine Current Posture
+//=====================================================
+
+String getPostureStatus()
+{
+    float upperPitchDiff =
+        current[0].pitch - reference[0].pitch;
+
+    float middlePitchDiff =
+        current[1].pitch - reference[1].pitch;
+
+    float lowerPitchDiff =
+        current[2].pitch - reference[2].pitch;
+
+    float upperRollDiff =
+        current[0].roll - reference[0].roll;
+
+    float middleRollDiff =
+        current[1].roll - reference[1].roll;
+
+    float lowerRollDiff =
+        current[2].roll - reference[2].roll;
+
+    pitchDiff[0]=upperPitchDiff;
+    pitchDiff[1]=middlePitchDiff;
+    pitchDiff[2]=lowerPitchDiff;
+
+    rollDiff[0]=upperRollDiff;
+    rollDiff[1]=middleRollDiff;
+    rollDiff[2]=lowerRollDiff;
+
+    float avgPitch =
+        (upperPitchDiff +
+         middlePitchDiff +
+         lowerPitchDiff) / 3.0;
+
+    float avgRoll =
+        (upperRollDiff +
+         middleRollDiff +
+         lowerRollDiff) / 3.0;
+
+    // GOOD
+    if(abs(avgPitch) < PITCH_THRESHOLD &&
+       abs(avgRoll)  < ROLL_THRESHOLD)
+    {
+        return "GOOD";
+    }
+
+    // FORWARD
+    if(avgPitch > PITCH_THRESHOLD)
+    {
+        return "FORWARD SLOUCH";
+    }
+
+    // BACKWARD
+    if(avgPitch < -PITCH_THRESHOLD)
+    {
+        return "BACKWARD LEAN";
+    }
+
+    // RIGHT
+    if(avgRoll > ROLL_THRESHOLD)
+    {
+        return "RIGHT LEAN";
+    }
+
+    // LEFT
+    if(avgRoll < -ROLL_THRESHOLD)
+    {
+        return "LEFT LEAN";
+    }
+
+    return "BAD";
+}
+
+//=====================================================
+// Update Posture (5 Second Confirmation)
+//=====================================================
+
+void updatePosture()
+{
+    String detected = getPostureStatus();
+
+    if(detected == postureStatus)
+    {
+        timerRunning = false;
+        return;
+    }
+
+    if(!timerRunning)
+    {
+        pendingStatus = detected;
+        timerRunning = true;
+        postureTimerStart = millis();
+
+        Serial.println();
+        Serial.print("Detected : ");
+        Serial.println(detected);
+        Serial.println("Waiting 5 Seconds...");
+    }
+
+    if(timerRunning &&
+       detected == pendingStatus)
+    {
+        if(millis() - postureTimerStart >= BAD_DELAY)
+        {
+            postureStatus = pendingStatus;
+            timerRunning = false;
+
+            Serial.println();
+            Serial.println("======================");
+            Serial.print("POSTURE : ");
+            Serial.println(postureStatus);
+            Serial.println("======================");
+        }
+    }
+
+    if(timerRunning &&
+       detected != pendingStatus)
+    {
+        timerRunning = false;
+    }
+}
+
+
+//=====================================================
+// Print Sensor Values
+//=====================================================
+
+void printSensorValues()
+{
+    Serial.println();
+    Serial.println("================================================");
+
+    Serial.println("CURRENT VALUES");
+
+    Serial.print("Upper  Pitch : ");
+    Serial.print(current[0].pitch,1);
+    Serial.print("   Roll : ");
+    Serial.println(current[0].roll,1);
+
+    Serial.print("Middle Pitch : ");
+    Serial.print(current[1].pitch,1);
+    Serial.print("   Roll : ");
+    Serial.println(current[1].roll,1);
+
+    Serial.print("Lower  Pitch : ");
+    Serial.print(current[2].pitch,1);
+    Serial.print("   Roll : ");
+    Serial.println(current[2].roll,1);
+
+    Serial.println();
+
+    Serial.println("REFERENCE VALUES");
+
+    Serial.print("Upper  Pitch : ");
+    Serial.print(reference[0].pitch,1);
+    Serial.print("   Roll : ");
+    Serial.println(reference[0].roll,1);
+
+    Serial.print("Middle Pitch : ");
+    Serial.print(reference[1].pitch,1);
+    Serial.print("   Roll : ");
+    Serial.println(reference[1].roll,1);
+
+    Serial.print("Lower  Pitch : ");
+    Serial.print(reference[2].pitch,1);
+    Serial.print("   Roll : ");
+    Serial.println(reference[2].roll,1);
+
+    Serial.println();
+
+    Serial.println("DIFFERENCE VALUES");
+
+    Serial.print("Upper  Pitch : ");
+    Serial.print(pitchDiff[0],1);
+    Serial.print("   Roll : ");
+    Serial.println(rollDiff[0],1);
+
+    Serial.print("Middle Pitch : ");
+    Serial.print(pitchDiff[1],1);
+    Serial.print("   Roll : ");
+    Serial.println(rollDiff[1],1);
+
+    Serial.print("Lower  Pitch : ");
+    Serial.print(pitchDiff[2],1);
+    Serial.print("   Roll : ");
+    Serial.println(rollDiff[2],1);
+
+    Serial.println("-----------------------------------------------");
+
+    Serial.print("Current Status : ");
+    Serial.println(postureStatus);
+
+    Serial.println("================================================");
+}
+
+//=====================================================
+// Send JSON to Node.js Server
+//=====================================================
+
+void sendToServer()
+{
+    if(WiFi.status() != WL_CONNECTED)
+        return;
+
+    StaticJsonDocument<2048> doc;
+
+    doc["status"] = postureStatus;
+
+    // -----------------------
+    // Current
+    // -----------------------
+
+    JsonObject currentObj = doc.createNestedObject("current");
+
+    currentObj["upperPitch"] = current[0].pitch;
+    currentObj["upperRoll"]  = current[0].roll;
+
+    currentObj["middlePitch"] = current[1].pitch;
+    currentObj["middleRoll"]  = current[1].roll;
+
+    currentObj["lowerPitch"] = current[2].pitch;
+    currentObj["lowerRoll"]  = current[2].roll;
+
+    // -----------------------
+    // Previous
+    // -----------------------
+
+    JsonObject previousObj = doc.createNestedObject("previous");
+
+    previousObj["upperPitch"] = previous[0].pitch;
+    previousObj["upperRoll"]  = previous[0].roll;
+
+    previousObj["middlePitch"] = previous[1].pitch;
+    previousObj["middleRoll"]  = previous[1].roll;
+
+    previousObj["lowerPitch"] = previous[2].pitch;
+    previousObj["lowerRoll"]  = previous[2].roll;
+
+    // -----------------------
+    // Reference
+    // -----------------------
+
+    JsonObject refObj = doc.createNestedObject("reference");
+
+    refObj["upperPitch"] = reference[0].pitch;
+    refObj["upperRoll"]  = reference[0].roll;
+
+    refObj["middlePitch"] = reference[1].pitch;
+    refObj["middleRoll"]  = reference[1].roll;
+
+    refObj["lowerPitch"] = reference[2].pitch;
+    refObj["lowerRoll"]  = reference[2].roll;
+
+    // -----------------------
+    // Difference
+    // -----------------------
+
+    JsonObject diffObj = doc.createNestedObject("difference");
+
+    diffObj["upperPitch"] = pitchDiff[0];
+    diffObj["upperRoll"]  = rollDiff[0];
+
+    diffObj["middlePitch"] = pitchDiff[1];
+    diffObj["middleRoll"]  = rollDiff[1];
+
+    diffObj["lowerPitch"] = pitchDiff[2];
+    diffObj["lowerRoll"]  = rollDiff[2];
+
+    String json;
+
+    serializeJson(doc, json);
+
+    HTTPClient http;
+
+    http.begin(serverURL);
+
+    http.addHeader("Content-Type", "application/json");
+
+    http.POST(json);
+
+    http.end();
+}
+
+
+//=====================================================
+// Main Loop
+//=====================================================
+
+void loop()
+{
+    // Save previous readings
+    previous[0] = current[0];
+    previous[1] = current[1];
+    previous[2] = current[2];
+
+    // Read all MPU6050 sensors
+    bool ok0 = readMPU(0, current[0]);
+    bool ok1 = readMPU(1, current[1]);
+    bool ok2 = readMPU(2, current[2]);
+
+    if (!(ok0 && ok1 && ok2))
+    {
+        Serial.println("MPU6050 Read Error!");
+        delay(1000);
+        return;
+    }
+
+    // Calculate difference from calibration
+    for(int i = 0; i < 3; i++)
+    {
+        pitchDiff[i] = current[i].pitch - reference[i].pitch;
+        rollDiff[i]  = current[i].roll  - reference[i].roll;
+    }
+
+    // Update posture state
+    updatePosture();
+
+    // Print values to Serial Monitor
+    printSensorValues();
+
+    // Send JSON to Node.js server every 500 ms
+    if (millis() - sendTimer >= SEND_INTERVAL)
+    {
+        sendTimer = millis();
+        sendToServer();
+    }
+
+    delay(200);
+}
+
+
